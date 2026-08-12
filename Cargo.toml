@@ -5,6 +5,10 @@ edition = "2024"
 description = "Interactive TUI for inspecting Claude Code home directories and cleaning up stale artifacts and sessions"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/quinnjr/claude-cleaner"
+readme = "README.md"
+keywords = ["cli", "tui", "cleanup", "claude", "disk-usage"]
+categories = ["command-line-utilities", "filesystem"]
+exclude = ["/docs", "/.claude-profile", "/.remember"]
 
 [dependencies]
 ntui = "0.3.2"
