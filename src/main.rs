@@ -2,6 +2,7 @@ mod clean;
 mod config;
 mod model;
 mod scan;
+mod tui;
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
