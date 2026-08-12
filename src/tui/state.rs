@@ -24,6 +24,7 @@ pub struct TreeNode {
     pub size: u64,
 }
 
+#[derive(Clone)]
 pub struct UiState {
     pub scan: ScanResult,
     pub tree_ix: usize,

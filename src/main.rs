@@ -89,6 +89,17 @@ async fn main() -> Result<(), ntui::Error> {
     if cli.clean {
         std::process::exit(run_headless(&cli));
     }
-    println!("TUI not yet implemented");
-    Ok(())
+    let cfg = config::Config::load(None);
+    let days = cli.older_than.unwrap_or(cfg.older_than_days);
+    let mut extra = cfg.extra_paths;
+    extra.extend(cli.paths.clone());
+    let settings = tui::Settings {
+        threshold: Duration::from_secs(days * 86400),
+        extra,
+        dry_run: cli.dry_run,
+        permanent: cli.permanent,
+        home: dirs::home_dir().unwrap_or_default(),
+        tmp: PathBuf::from("/tmp"),
+    };
+    tui::run(settings).await
 }

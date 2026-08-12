@@ -314,7 +314,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let extra = tmp.path().join("custom");
         std::fs::create_dir_all(extra.join("shell-snapshots")).unwrap();
-        let locs = discover(&[extra.clone()], tmp.path(), tmp.path());
+        let locs = discover(std::slice::from_ref(&extra), tmp.path(), tmp.path());
         assert!(locs.iter().any(|l| l.root == extra));
     }
 

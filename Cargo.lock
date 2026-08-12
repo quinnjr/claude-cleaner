@@ -538,8 +538,6 @@ dependencies = [
 [[package]]
 name = "ntui"
 version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49dc1de7608f035b9b22b5c95f3d5388e2989c89a02919e2ec980cd9885e5b99"
 dependencies = [
  "crossterm",
  "futures",
@@ -552,8 +550,6 @@ dependencies = [
 [[package]]
 name = "ntui-macros"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a1eadd35449a6b1dc8fe1e3e96bd322a01df5c35353128c2be6f0da389a9c19"
 dependencies = [
  "proc-macro2",
  "quote",
