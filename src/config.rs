@@ -11,7 +11,10 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { older_than_days: 30, extra_paths: Vec::new() }
+        Self {
+            older_than_days: 30,
+            extra_paths: Vec::new(),
+        }
     }
 }
 
@@ -23,12 +26,16 @@ impl Config {
         let p = match path {
             Some(p) => p,
             None => {
-                default_path =
-                    dirs::config_dir().unwrap_or_default().join("claude-cleaner/config.toml");
+                default_path = dirs::config_dir()
+                    .unwrap_or_default()
+                    .join("claude-cleaner/config.toml");
                 &default_path
             }
         };
-        std::fs::read_to_string(p).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default()
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|s| toml::from_str(&s).ok())
+            .unwrap_or_default()
     }
 }
 

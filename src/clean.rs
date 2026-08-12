@@ -37,7 +37,7 @@ fn guard(path: &Path, roots: &[PathBuf]) -> Result<(), String> {
 
 fn remove(path: &Path, mode: Mode) -> Result<(), String> {
     match mode {
-        Mode::Trash => trash::delete(path).map_err(|e| e.to_string()),
+        Mode::Trash => trash::delete(path).map_err(|e| format!("{e} (trash unavailable? retry with --permanent, or press 'p' in the confirm dialog)")),
         Mode::Permanent => {
             let md = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
             if md.is_dir() {
@@ -126,6 +126,15 @@ mod tests {
         );
         assert!(tmp.path().exists());
         assert!(out[0].error.is_some());
+    }
+
+    #[test]
+    fn trash_error_carries_permanent_mode_hint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("missing");
+        let out = clean(&[item(missing)], &[tmp.path().to_path_buf()], Mode::Trash, false);
+        let msg = out[0].error.as_deref().unwrap();
+        assert!(msg.contains("--permanent"), "error missing hint: {msg}");
     }
 
     #[test]

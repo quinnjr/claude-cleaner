@@ -32,11 +32,19 @@ fn do_scan(s: &Settings) -> ScanResult {
 }
 
 fn roots(ui: &UiState) -> Vec<PathBuf> {
-    ui.scan.locations.iter().map(|l| l.location.root.clone()).collect()
+    ui.scan
+        .locations
+        .iter()
+        .map(|l| l.location.root.clone())
+        .collect()
 }
 
 fn age_days(mtime: SystemTime) -> u64 {
-    SystemTime::now().duration_since(mtime).unwrap_or_default().as_secs() / 86400
+    SystemTime::now()
+        .duration_since(mtime)
+        .unwrap_or_default()
+        .as_secs()
+        / 86400
 }
 
 /// Slice a list to a window of `rows` entries keeping `ix` visible.
@@ -49,7 +57,11 @@ fn window(len: usize, ix: usize, rows: usize) -> (usize, usize) {
 }
 
 fn row(key: String, content: String, color: Color, weight: Weight, selected: bool) -> Element {
-    let bg = if selected { Color::Rgb(0x2a, 0x2a, 0x40) } else { Color::Reset };
+    let bg = if selected {
+        Color::Rgb(0x2a, 0x2a, 0x40)
+    } else {
+        Color::Reset
+    };
     element! {
         View(key: key, background: bg, height: Dimension::Cells(1), width: Dimension::Percent(100.0), overflow: ntui::Overflow::Clip) {
             Text(content: content, color: color, weight: weight, wrap: ntui::TextWrap::Truncate)
@@ -60,7 +72,11 @@ fn row(key: String, content: String, color: Color, weight: Weight, selected: boo
 fn confirm_panel(ui: &UiState, permanent: bool) -> Element {
     let n = ui.marked_items().len();
     let bytes = ui.marked_bytes();
-    let mode = if permanent { "PERMANENTLY DELETE" } else { "move to trash" };
+    let mode = if permanent {
+        "PERMANENTLY DELETE"
+    } else {
+        "move to trash"
+    };
     element! {
         View(flex_direction: FlexDirection::Column, gap: 1, padding: 1) {
             Text(content: format!("Delete {n} marked items ({})?", human(bytes)), weight: Weight::Bold)
@@ -73,9 +89,17 @@ fn confirm_panel(ui: &UiState, permanent: bool) -> Element {
 }
 
 fn results_panel(outcomes: &[clean::CleanOutcome]) -> Element {
-    let ok_bytes: u64 = outcomes.iter().filter(|o| o.error.is_none()).map(|o| o.bytes).sum();
+    let ok_bytes: u64 = outcomes
+        .iter()
+        .filter(|o| o.error.is_none())
+        .map(|o| o.bytes)
+        .sum();
     let errs = outcomes.iter().filter(|o| o.error.is_some()).count();
-    let verb = if outcomes.first().is_some_and(|o| o.dry_run) { "would free" } else { "freed" };
+    let verb = if outcomes.first().is_some_and(|o| o.dry_run) {
+        "would free"
+    } else {
+        "freed"
+    };
     let shown: Vec<Element> = outcomes
         .iter()
         .take(20)
@@ -145,7 +169,13 @@ fn items_panel(ui: &UiState, rows: usize) -> Element {
                 Color::Reset
             };
             let selected = ui.pane == Pane::Items && ix == ui.item_ix;
-            row(it.path.display().to_string(), text, color, Weight::Normal, selected)
+            row(
+                it.path.display().to_string(),
+                text,
+                color,
+                Weight::Normal,
+                selected,
+            )
         })
         .collect();
     element! {
@@ -170,9 +200,23 @@ fn tree_panel(ui: &UiState, rows: usize) -> Element {
                 label.push('…');
             }
             let text = format!("{indent}{label:<22} {:>10}", human(n.size));
-            let weight = if n.cat.is_none() { Weight::Bold } else { Weight::Normal };
-            let color = if n.cat.is_none() { ACCENT } else { Color::Reset };
-            row(format!("t{ix}"), text, color, weight, ix == ui.tree_ix && ui.pane == Pane::Tree)
+            let weight = if n.cat.is_none() {
+                Weight::Bold
+            } else {
+                Weight::Normal
+            };
+            let color = if n.cat.is_none() {
+                ACCENT
+            } else {
+                Color::Reset
+            };
+            row(
+                format!("t{ix}"),
+                text,
+                color,
+                weight,
+                ix == ui.tree_ix && ui.pane == Pane::Tree,
+            )
         })
         .collect();
     element! {
@@ -203,7 +247,8 @@ fn App(props: &AppProps, hooks: &mut ntui::Hooks) -> Element {
         u.update(|st| {
             if let Some(dialog) = &st.dialog {
                 match (dialog, ev.code) {
-                    (Dialog::Confirm, KeyCode::Char('y')) | (Dialog::Confirm, KeyCode::Char('p')) => {
+                    (Dialog::Confirm, KeyCode::Char('y'))
+                    | (Dialog::Confirm, KeyCode::Char('p')) => {
                         let mode = if ev.code == KeyCode::Char('p') || s.permanent {
                             clean::Mode::Permanent
                         } else {
@@ -214,7 +259,10 @@ fn App(props: &AppProps, hooks: &mut ntui::Hooks) -> Element {
                         st.apply_outcomes(&outcomes);
                         st.dialog = Some(Dialog::Results(outcomes));
                     }
-                    (_, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('n')) => {
+                    (
+                        _,
+                        KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('n'),
+                    ) => {
                         st.dialog = None;
                     }
                     _ => {}
@@ -233,7 +281,11 @@ fn App(props: &AppProps, hooks: &mut ntui::Hooks) -> Element {
                 },
                 KeyCode::Left | KeyCode::Char('h') => st.pane = Pane::Tree,
                 KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
-                    st.pane = if st.pane == Pane::Tree { Pane::Items } else { Pane::Tree };
+                    st.pane = if st.pane == Pane::Tree {
+                        Pane::Items
+                    } else {
+                        Pane::Tree
+                    };
                 }
                 KeyCode::Char(' ') => st.toggle_mark(),
                 KeyCode::Char('a') => st.mark_all_stale(),
@@ -268,7 +320,11 @@ fn App(props: &AppProps, hooks: &mut ntui::Hooks) -> Element {
     let warn_line = if snap.scan.warnings.is_empty() {
         String::new()
     } else {
-        format!("⚠ {} warnings (first: {})", snap.scan.warnings.len(), snap.scan.warnings[0])
+        format!(
+            "⚠ {} warnings (first: {})",
+            snap.scan.warnings.len(),
+            snap.scan.warnings[0]
+        )
     };
 
     element! {
@@ -319,8 +375,12 @@ mod tests {
         std::fs::create_dir_all(todo.parent().unwrap()).unwrap();
         std::fs::write(&todo, "x").unwrap();
         let t = SystemTime::now() - Duration::from_secs(90 * 86400);
-        let f = std::fs::OpenOptions::new().append(true).open(&todo).unwrap();
-        f.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
+        let f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&todo)
+            .unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(t))
+            .unwrap();
         let scratch = tmp.path().join("tmp");
         std::fs::create_dir_all(&scratch).unwrap();
         let settings = Settings {
@@ -337,31 +397,110 @@ mod tests {
     #[tokio::test]
     async fn mark_and_dry_run_clean_flow() {
         let (_guard, settings) = fake_home();
-        let mut term =
-            TestTerminal::new(100, 30, element!(App(settings: settings))).unwrap();
+        let mut term = TestTerminal::new(100, 30, element!(App(settings: settings))).unwrap();
         let frame = term.frame_text();
-        assert!(frame.contains("~/.claude"), "location row missing:\n{frame}");
+        assert!(
+            frame.contains("~/.claude"),
+            "location row missing:\n{frame}"
+        );
         assert!(frame.contains("Todos"), "category row missing:\n{frame}");
-        assert!(frame.contains("DRY-RUN"), "dry-run indicator missing:\n{frame}");
+        assert!(
+            frame.contains("DRY-RUN"),
+            "dry-run indicator missing:\n{frame}"
+        );
 
         term.send_key(KeyCode::Char('j')).unwrap(); // select Todos category
         term.send_key(KeyCode::Tab).unwrap(); // focus items pane
         let frame = term.frame_text();
-        assert!(frame.contains("old-todo.json"), "item row missing:\n{frame}");
+        assert!(
+            frame.contains("old-todo.json"),
+            "item row missing:\n{frame}"
+        );
 
         term.send_key(KeyCode::Char(' ')).unwrap(); // mark
         assert!(term.frame_text().contains("[x]"));
 
         term.send_key(KeyCode::Char('d')).unwrap(); // confirm dialog
         let frame = term.frame_text();
-        assert!(frame.contains("Delete 1 marked"), "confirm dialog missing:\n{frame}");
+        assert!(
+            frame.contains("Delete 1 marked"),
+            "confirm dialog missing:\n{frame}"
+        );
         assert!(frame.contains("nothing will be touched"));
 
         term.send_key(KeyCode::Char('y')).unwrap(); // execute (dry run)
         let frame = term.frame_text();
-        assert!(frame.contains("would free"), "results dialog missing:\n{frame}");
+        assert!(
+            frame.contains("would free"),
+            "results dialog missing:\n{frame}"
+        );
         // dry run: item survives on disk and in the model
         term.send_key(KeyCode::Enter).unwrap();
         assert!(term.frame_text().contains("old-todo.json"));
+    }
+
+    #[tokio::test]
+    async fn rescan_picks_up_new_items_clears_marks_keeps_dry_run() {
+        let (_guard, settings) = fake_home();
+        let home = settings.home.clone();
+        let mut settings = settings;
+        settings.dry_run = false;
+        let mut term = TestTerminal::new(100, 30, element!(App(settings: settings))).unwrap();
+
+        let frame = term.frame_text();
+        assert!(
+            !frame.contains("DRY-RUN"),
+            "dry-run should start off:\n{frame}"
+        );
+
+        // select Todos category, focus items pane, mark the existing item
+        term.send_key(KeyCode::Char('j')).unwrap();
+        term.send_key(KeyCode::Tab).unwrap();
+        term.send_key(KeyCode::Char(' ')).unwrap();
+        let frame = term.frame_text();
+        assert!(frame.contains("marked 1"), "expected 1 marked:\n{frame}");
+
+        // toggle dry-run on
+        term.send_key(KeyCode::Char('t')).unwrap();
+        assert!(
+            term.frame_text().contains("DRY-RUN"),
+            "dry-run should be on after toggle"
+        );
+
+        // add a new stale file to the fixture home between frames
+        let new_todo = home.join(".claude/todos/new-stale-todo.json");
+        std::fs::write(&new_todo, "y").unwrap();
+        let t = SystemTime::now() - Duration::from_secs(90 * 86400);
+        let f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&new_todo)
+            .unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(t))
+            .unwrap();
+
+        term.send_key(KeyCode::Char('r')).unwrap(); // rescan
+
+        let frame = term.frame_text();
+        assert!(
+            frame.contains("marked 0"),
+            "marks should be cleared by rescan:\n{frame}"
+        );
+        assert!(
+            frame.contains("DRY-RUN"),
+            "dry-run should survive rescan:\n{frame}"
+        );
+
+        // navigate back to Todos items to see the freshly discovered item
+        term.send_key(KeyCode::Char('j')).unwrap();
+        term.send_key(KeyCode::Tab).unwrap();
+        let frame = term.frame_text();
+        assert!(
+            frame.contains("new-stale-todo.json"),
+            "new item missing after rescan:\n{frame}"
+        );
+        assert!(
+            frame.contains("old-todo.json"),
+            "previously scanned item missing after rescan:\n{frame}"
+        );
     }
 }

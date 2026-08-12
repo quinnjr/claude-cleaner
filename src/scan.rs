@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -5,13 +6,32 @@ use walkdir::WalkDir;
 
 use crate::model::*;
 
-const CACHE_DIRS: &[&str] = &["plugins/cache", "cache", "logs", "debug", "file-history", "backups"];
+const CACHE_DIRS: &[&str] = &[
+    "plugins/cache",
+    "cache",
+    "logs",
+    "debug",
+    "file-history",
+    "backups",
+];
 const PROTECT_AGE: Duration = Duration::from_secs(3600);
 
-const HOME_MARKERS: &[&str] = &["projects", "todos", "shell-snapshots", "plugins", "session-env"];
+const HOME_MARKERS: &[&str] = &[
+    "projects",
+    "todos",
+    "shell-snapshots",
+    "plugins",
+    "session-env",
+];
 
 pub fn looks_like_claude_home(p: &Path) -> bool {
     HOME_MARKERS.iter().any(|m| p.join(m).is_dir())
+}
+
+/// A directory that is not itself a symlink. Symlinked directories must never be
+/// classified as directories: we neither descend into them nor size their targets.
+fn is_real_dir(p: &Path) -> bool {
+    p.symlink_metadata().map(|m| m.is_dir()).unwrap_or(false)
 }
 
 /// Discover Claude locations. `home` is the user's home dir, `tmp` the system
@@ -31,12 +51,16 @@ pub fn discover(extra: &[PathBuf], home: &Path, tmp: &Path) -> Vec<Location> {
         let mut dirs: Vec<_> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_dir())
+            .filter(|p| is_real_dir(p))
             .collect();
         dirs.sort();
         for p in dirs {
             if looks_like_claude_home(&p) {
-                let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let name = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 out.push(Location {
                     name: format!("profile:{name}"),
                     root: p,
@@ -50,14 +74,18 @@ pub fn discover(extra: &[PathBuf], home: &Path, tmp: &Path) -> Vec<Location> {
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
-                p.is_dir()
+                is_real_dir(p)
                     && p.file_name()
                         .is_some_and(|n| n.to_string_lossy().starts_with("claude-"))
             })
             .collect();
         dirs.sort();
         for p in dirs {
-            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             out.push(Location {
                 name: format!("scratch:{name}"),
                 root: p,
@@ -79,6 +107,13 @@ pub fn discover(extra: &[PathBuf], home: &Path, tmp: &Path) -> Vec<Location> {
 
 /// Recursive size and newest mtime, never following symlinks.
 pub fn dir_size_and_mtime(p: &Path) -> (u64, SystemTime) {
+    // walkdir always traverses its root argument even with `follow_links(false)`,
+    // so a symlinked root would be sized through its target. Handle links here.
+    if let Ok(md) = std::fs::symlink_metadata(p)
+        && md.file_type().is_symlink()
+    {
+        return (md.len(), md.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+    }
     let mut size = 0u64;
     let mut mtime = SystemTime::UNIX_EPOCH;
     for entry in WalkDir::new(p).follow_links(false).into_iter().flatten() {
@@ -134,21 +169,56 @@ fn children(dir: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
 /// `-`, which is ambiguous when directory names themselves contain hyphens.
 /// Filesystem-guided DFS: true if ANY decoding of the slug exists on disk.
 pub fn slug_decodes_to_existing(slug: &str) -> bool {
-    fn dfs(base: &Path, seg: String, rest: &[&str]) -> bool {
-        match rest.split_first() {
-            None => base.join(&seg).exists(),
-            Some((tok, more)) => {
-                if dfs(base, format!("{seg}-{tok}"), more) {
-                    return true;
-                }
-                let next = base.join(&seg);
-                next.is_dir() && dfs(&next, tok.to_string(), more)
+    /// Existence/dir lookups are memoized: hyphen-heavy slugs revisit the same
+    /// candidate paths across branches, which is what makes the naive DFS
+    /// exponential in the number of hyphens.
+    struct Memo {
+        exists: HashMap<PathBuf, bool>,
+        is_dir: HashMap<PathBuf, bool>,
+        calls: HashMap<(PathBuf, String, usize), bool>,
+    }
+    impl Memo {
+        fn exists(&mut self, p: &Path) -> bool {
+            if let Some(v) = self.exists.get(p) {
+                return *v;
             }
+            let v = p.exists();
+            self.exists.insert(p.to_path_buf(), v);
+            v
+        }
+        fn is_dir(&mut self, p: &Path) -> bool {
+            if let Some(v) = self.is_dir.get(p) {
+                return *v;
+            }
+            let v = p.is_dir();
+            self.is_dir.insert(p.to_path_buf(), v);
+            v
         }
     }
+    fn dfs(base: &Path, seg: String, rest: &[&str], memo: &mut Memo) -> bool {
+        let key = (base.to_path_buf(), seg.clone(), rest.len());
+        if let Some(v) = memo.calls.get(&key) {
+            return *v;
+        }
+        let v = match rest.split_first() {
+            None => memo.exists(&base.join(&seg)),
+            Some((tok, more)) => {
+                if dfs(base, format!("{seg}-{tok}"), more, memo) {
+                    true
+                } else {
+                    let next = base.join(&seg);
+                    memo.is_dir(&next) && dfs(&next, tok.to_string(), more, memo)
+                }
+            }
+        };
+        memo.calls.insert(key, v);
+        v
+    }
     let tokens: Vec<&str> = slug.trim_start_matches('-').split('-').collect();
+    let mut memo =
+        Memo { exists: HashMap::new(), is_dir: HashMap::new(), calls: HashMap::new() };
     match tokens.split_first() {
-        Some((first, rest)) => dfs(Path::new("/"), (*first).to_string(), rest),
+        Some((first, rest)) => dfs(Path::new("/"), (*first).to_string(), rest, &mut memo),
         None => false,
     }
 }
@@ -166,51 +236,86 @@ fn scan_home(
     let mut sessions = Vec::new();
     let mut dead = Vec::new();
     for proj in children(&root.join("projects"), warnings) {
-        if !proj.is_dir() {
+        if !is_real_dir(&proj) {
             continue;
         }
-        let slug = proj.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let slug = proj
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         if !slug_decodes_to_existing(&slug) {
             dead.push(make_item(proj.clone(), slug.clone(), threshold, now));
         }
         for f in children(&proj, warnings) {
             if f.extension().is_some_and(|e| e == "jsonl") {
-                let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                sessions.push(make_item(f.clone(), format!("{slug}/{name}"), threshold, now));
+                let name = f
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                sessions.push(make_item(
+                    f.clone(),
+                    format!("{slug}/{name}"),
+                    threshold,
+                    now,
+                ));
             }
         }
     }
-    cats.push(Category { kind: CategoryKind::Sessions, items: sessions });
-    cats.push(Category { kind: CategoryKind::DeadProjects, items: dead });
+    cats.push(Category {
+        kind: CategoryKind::Sessions,
+        items: sessions,
+    });
+    cats.push(Category {
+        kind: CategoryKind::DeadProjects,
+        items: dead,
+    });
 
     let simple = |dir: &str, kind: CategoryKind, warnings: &mut Vec<String>| Category {
         kind,
         items: children(&root.join(dir), warnings)
             .into_iter()
             .map(|p| {
-                let label = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let label = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 make_item(p, label, threshold, now)
             })
             .collect(),
     };
-    cats.push(simple("shell-snapshots", CategoryKind::ShellSnapshots, warnings));
+    cats.push(simple(
+        "shell-snapshots",
+        CategoryKind::ShellSnapshots,
+        warnings,
+    ));
     cats.push(simple("todos", CategoryKind::Todos, warnings));
 
     let mut caches = Vec::new();
     for dir in CACHE_DIRS {
         for p in children(&root.join(dir), warnings) {
-            let label = format!("{dir}/{}", p.file_name().unwrap_or_default().to_string_lossy());
+            let label = format!(
+                "{dir}/{}",
+                p.file_name().unwrap_or_default().to_string_lossy()
+            );
             caches.push(make_item(p, label, threshold, now));
         }
     }
-    cats.push(Category { kind: CategoryKind::CachesLogs, items: caches });
+    cats.push(Category {
+        kind: CategoryKind::CachesLogs,
+        items: caches,
+    });
 
     // Repos & worktrees: worktrees/* plus shallow .git-containing dirs
     let mut repos: Vec<Item> = children(&root.join("worktrees"), warnings)
         .into_iter()
         .map(|p| {
-            let label =
-                format!("worktrees/{}", p.file_name().unwrap_or_default().to_string_lossy());
+            let label = format!(
+                "worktrees/{}",
+                p.file_name().unwrap_or_default().to_string_lossy()
+            );
             make_item(p, label, threshold, now)
         })
         .collect();
@@ -227,15 +332,19 @@ fn scan_home(
         "backups",
     ];
     for top in children(root, warnings) {
-        let name = top.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !top.is_dir() || claimed.contains(&name.as_str()) {
+        let name = top
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if !is_real_dir(&top) || claimed.contains(&name.as_str()) {
             continue;
         }
         if top.join(".git").exists() {
             repos.push(make_item(top, name, threshold, now));
         } else {
             for sub in children(&top, warnings) {
-                if sub.is_dir() && sub.join(".git").exists() {
+                if is_real_dir(&sub) && sub.join(".git").exists() {
                     let l = format!(
                         "{name}/{}",
                         sub.file_name().unwrap_or_default().to_string_lossy()
@@ -245,7 +354,10 @@ fn scan_home(
             }
         }
     }
-    cats.push(Category { kind: CategoryKind::ReposWorktrees, items: repos });
+    cats.push(Category {
+        kind: CategoryKind::ReposWorktrees,
+        items: repos,
+    });
 
     cats.retain(|c| !c.items.is_empty());
     cats
@@ -260,14 +372,21 @@ fn scan_scratch(
     let items: Vec<Item> = children(&loc.root, warnings)
         .into_iter()
         .map(|p| {
-            let label = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let label = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             make_item(p, label, threshold, now)
         })
         .collect();
     if items.is_empty() {
         Vec::new()
     } else {
-        vec![Category { kind: CategoryKind::TempScratch, items }]
+        vec![Category {
+            kind: CategoryKind::TempScratch,
+            items,
+        }]
     }
 }
 
@@ -280,7 +399,10 @@ pub fn scan(locations: &[Location], threshold: Duration, now: SystemTime) -> Sca
             LocationKind::ScratchRoot => scan_scratch(loc, threshold, now, &mut warnings),
         };
         result.warnings.append(&mut warnings);
-        result.locations.push(ScannedLocation { location: loc.clone(), categories });
+        result.locations.push(ScannedLocation {
+            location: loc.clone(),
+            categories,
+        });
     }
     result
 }
@@ -335,30 +457,49 @@ mod tests {
     fn old_time(p: &Path, days: u64) {
         let t = SystemTime::now() - Duration::from_secs(days * 86400);
         let f = std::fs::OpenOptions::new().append(true).open(p).unwrap();
-        f.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
+        f.set_times(std::fs::FileTimes::new().set_modified(t))
+            .unwrap();
     }
 
     #[test]
     fn scans_categories_with_staleness_and_protection() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("home/.claude");
-        touch(&root.join("projects/-nonexistent-path-xyzzy/old.jsonl"), "x");
+        touch(
+            &root.join("projects/-nonexistent-path-xyzzy/old.jsonl"),
+            "x",
+        );
         old_time(&root.join("projects/-nonexistent-path-xyzzy/old.jsonl"), 40);
-        touch(&root.join("projects/-nonexistent-path-xyzzy/fresh.jsonl"), "y");
+        touch(
+            &root.join("projects/-nonexistent-path-xyzzy/fresh.jsonl"),
+            "y",
+        );
         touch(&root.join("shell-snapshots/snap1"), "s");
         touch(&root.join("todos/t1.json"), "t");
         touch(&root.join("plugins/cache/pluginA/f"), "c");
         touch(&root.join("worktrees/wt1/file"), "w");
-        let loc = Location { name: "t".into(), root: root.clone(), kind: LocationKind::ClaudeHome };
+        let loc = Location {
+            name: "t".into(),
+            root: root.clone(),
+            kind: LocationKind::ClaudeHome,
+        };
         let res = scan(&[loc], Duration::from_secs(30 * 86400), SystemTime::now());
         let cats = &res.locations[0].categories;
         let get = |k: CategoryKind| cats.iter().find(|c| c.kind == k).unwrap();
 
         let sessions = get(CategoryKind::Sessions);
         assert_eq!(sessions.items.len(), 2);
-        let old = sessions.items.iter().find(|i| i.label.contains("old")).unwrap();
+        let old = sessions
+            .items
+            .iter()
+            .find(|i| i.label.contains("old"))
+            .unwrap();
         assert!(old.stale && !old.protected);
-        let fresh = sessions.items.iter().find(|i| i.label.contains("fresh")).unwrap();
+        let fresh = sessions
+            .items
+            .iter()
+            .find(|i| i.label.contains("fresh"))
+            .unwrap();
         assert!(!fresh.stale && fresh.protected);
 
         assert_eq!(get(CategoryKind::ShellSnapshots).items.len(), 1);
@@ -374,7 +515,11 @@ mod tests {
         let root = tmp.path().join("claude-1000");
         touch(&root.join("sess-a/scratchpad/notes.md"), "n");
         touch(&root.join("loose.tmp"), "l");
-        let loc = Location { name: "s".into(), root, kind: LocationKind::ScratchRoot };
+        let loc = Location {
+            name: "s".into(),
+            root,
+            kind: LocationKind::ScratchRoot,
+        };
         let res = scan(&[loc], Duration::from_secs(86400), SystemTime::now());
         let cat = &res.locations[0].categories;
         assert_eq!(cat.len(), 1);
@@ -399,11 +544,115 @@ mod tests {
         touch(&root.join("todos/t1.json"), "t");
         old_time(&root.join("todos/t1.json"), 90);
         touch(&root.join("todos/t1.json.lock"), "");
-        let loc = Location { name: "t".into(), root, kind: LocationKind::ClaudeHome };
+        let loc = Location {
+            name: "t".into(),
+            root,
+            kind: LocationKind::ClaudeHome,
+        };
         let res = scan(&[loc], Duration::from_secs(30 * 86400), SystemTime::now());
-        let todos =
-            res.locations[0].categories.iter().find(|c| c.kind == CategoryKind::Todos).unwrap();
-        let item = todos.items.iter().find(|i| i.label.contains("t1.json")).unwrap();
+        let todos = res.locations[0]
+            .categories
+            .iter()
+            .find(|c| c.kind == CategoryKind::Todos)
+            .unwrap();
+        let item = todos
+            .items
+            .iter()
+            .find(|i| i.label.contains("t1.json"))
+            .unwrap();
         assert!(item.protected);
+    }
+
+    #[test]
+    fn lockfile_protects_directory_items() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".claude");
+        touch(&root.join("worktrees/wt1/file"), "w");
+        old_time(&root.join("worktrees/wt1/file"), 90);
+        touch(&root.join("worktrees/wt1.lock"), "");
+        let loc = Location {
+            name: "t".into(),
+            root,
+            kind: LocationKind::ClaudeHome,
+        };
+        let res = scan(&[loc], Duration::from_secs(30 * 86400), SystemTime::now());
+        let repos = res.locations[0]
+            .categories
+            .iter()
+            .find(|c| c.kind == CategoryKind::ReposWorktrees)
+            .unwrap();
+        let item = repos
+            .items
+            .iter()
+            .find(|i| i.label.ends_with("wt1"))
+            .unwrap();
+        assert!(item.protected);
+    }
+
+    #[test]
+    fn deep_hyphenated_bogus_slug_terminates() {
+        let slug: String = (0..40).map(|i| format!("-nope{i}")).collect();
+        assert!(!slug_decodes_to_existing(&slug));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_dir_is_not_sized_or_descended() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        touch(&outside.join("big"), &"x".repeat(50_000));
+        let root = tmp.path().join(".claude");
+        touch(&root.join("todos/t1.json"), "t");
+        std::fs::create_dir_all(root.join("worktrees")).unwrap();
+        symlink(&outside, root.join("worktrees/linked")).unwrap();
+        let link_len = std::fs::symlink_metadata(root.join("worktrees/linked"))
+            .unwrap()
+            .len();
+
+        let loc = Location {
+            name: "t".into(),
+            root,
+            kind: LocationKind::ClaudeHome,
+        };
+        let res = scan(&[loc], Duration::from_secs(30 * 86400), SystemTime::now());
+        let repos = res.locations[0]
+            .categories
+            .iter()
+            .find(|c| c.kind == CategoryKind::ReposWorktrees)
+            .unwrap();
+        let item = repos
+            .items
+            .iter()
+            .find(|i| i.label.ends_with("linked"))
+            .unwrap();
+        assert_eq!(item.size, link_len);
+        assert!(item.size < 1000);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_dir_produces_warning_and_scan_continues() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".claude");
+        touch(&root.join("todos/t1.json"), "t");
+        let blocked = root.join("shell-snapshots");
+        touch(&blocked.join("snap1"), "s");
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let loc = Location {
+            name: "t".into(),
+            root,
+            kind: LocationKind::ClaudeHome,
+        };
+        let res = scan(&[loc], Duration::from_secs(30 * 86400), SystemTime::now());
+        // Restore before any assertion can panic, so tempdir cleanup succeeds.
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(!res.warnings.is_empty());
+        assert!(res.warnings.iter().any(|w| w.contains("shell-snapshots")));
+        let cats = &res.locations[0].categories;
+        assert!(cats.iter().any(|c| c.kind == CategoryKind::Todos));
     }
 }

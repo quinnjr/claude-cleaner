@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::clean::CleanOutcome;
 use crate::model::*;
@@ -26,7 +27,7 @@ pub struct TreeNode {
 
 #[derive(Clone)]
 pub struct UiState {
-    pub scan: ScanResult,
+    pub scan: Rc<ScanResult>,
     pub tree_ix: usize,
     pub item_ix: usize,
     pub pane: Pane,
@@ -38,7 +39,7 @@ pub struct UiState {
 impl UiState {
     pub fn new(scan: ScanResult, dry_run: bool) -> Self {
         Self {
-            scan,
+            scan: Rc::new(scan),
             tree_ix: 0,
             item_ix: 0,
             pane: Pane::Tree,
@@ -145,7 +146,7 @@ impl UiState {
             .filter(|o| o.error.is_none() && !o.dry_run)
             .map(|o| &o.path)
             .collect();
-        for sl in &mut self.scan.locations {
+        for sl in &mut Rc::make_mut(&mut self.scan).locations {
             for cat in &mut sl.categories {
                 cat.items.retain(|i| !gone.contains(&i.path));
             }
@@ -154,7 +155,9 @@ impl UiState {
         self.marked.retain(|p| !gone.contains(p));
         let len = self.tree_nodes().len();
         self.tree_ix = self.tree_ix.min(len.saturating_sub(1));
-        self.item_ix = self.item_ix.min(self.current_items().len().saturating_sub(1));
+        self.item_ix = self
+            .item_ix
+            .min(self.current_items().len().saturating_sub(1));
     }
 }
 
@@ -182,9 +185,16 @@ mod tests {
                 categories: vec![
                     Category {
                         kind: CategoryKind::Sessions,
-                        items: vec![mk("a", true, false), mk("b", false, false), mk("c", true, true)],
+                        items: vec![
+                            mk("a", true, false),
+                            mk("b", false, false),
+                            mk("c", true, true),
+                        ],
                     },
-                    Category { kind: CategoryKind::Todos, items: vec![mk("d", true, false)] },
+                    Category {
+                        kind: CategoryKind::Todos,
+                        items: vec![mk("d", true, false)],
+                    },
                 ],
             }],
             warnings: vec![],

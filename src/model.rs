@@ -99,3 +99,128 @@ pub fn human(bytes: u64) -> String {
         format!("{v:.1} {}", UNITS[u])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn fixture() -> ScanResult {
+        let mk = |path: &str, size: u64| Item {
+            path: PathBuf::from(path),
+            label: path.split('/').next_back().unwrap_or("item").into(),
+            size,
+            mtime: SystemTime::now(),
+            stale: false,
+            protected: false,
+        };
+
+        ScanResult {
+            locations: vec![
+                ScannedLocation {
+                    location: Location {
+                        name: "Location1".into(),
+                        root: "/home/user".into(),
+                        kind: LocationKind::ClaudeHome,
+                    },
+                    categories: vec![
+                        Category {
+                            kind: CategoryKind::Sessions,
+                            items: vec![mk("/home/user/sessions/a", 100), mk("/home/user/sessions/b", 200)],
+                        },
+                        Category {
+                            kind: CategoryKind::Todos,
+                            items: vec![mk("/home/user/todos/c", 300)],
+                        },
+                    ],
+                },
+                ScannedLocation {
+                    location: Location {
+                        name: "Location2".into(),
+                        root: "/tmp/scratch".into(),
+                        kind: LocationKind::ScratchRoot,
+                    },
+                    categories: vec![
+                        Category {
+                            kind: CategoryKind::CachesLogs,
+                            items: vec![mk("/tmp/scratch/cache/d", 400), mk("/tmp/scratch/cache/e", 500)],
+                        },
+                        Category {
+                            kind: CategoryKind::TempScratch,
+                            items: vec![mk("/tmp/scratch/temp/f", 600)],
+                        },
+                    ],
+                },
+            ],
+            warnings: vec![],
+        }
+    }
+
+    #[test]
+    fn category_size_sums_items() {
+        let scan = fixture();
+        let cat1 = &scan.locations[0].categories[0]; // Sessions: 100 + 200
+        assert_eq!(cat1.size(), 300);
+
+        let cat2 = &scan.locations[0].categories[1]; // Todos: 300
+        assert_eq!(cat2.size(), 300);
+
+        let cat3 = &scan.locations[1].categories[0]; // CachesLogs: 400 + 500
+        assert_eq!(cat3.size(), 900);
+
+        let cat4 = &scan.locations[1].categories[1]; // TempScratch: 600
+        assert_eq!(cat4.size(), 600);
+    }
+
+    #[test]
+    fn scanned_location_size_sums_categories() {
+        let scan = fixture();
+        let loc1 = &scan.locations[0]; // Sessions(300) + Todos(300)
+        assert_eq!(loc1.size(), 600);
+
+        let loc2 = &scan.locations[1]; // CachesLogs(900) + TempScratch(600)
+        assert_eq!(loc2.size(), 1500);
+    }
+
+    #[test]
+    fn scan_result_total_size_sums_locations() {
+        let scan = fixture();
+        // Location1: 600, Location2: 1500
+        assert_eq!(scan.total_size(), 2100);
+    }
+
+    #[test]
+    fn human_bytes_boundary() {
+        assert_eq!(human(0), "0 B");
+        assert_eq!(human(1), "1 B");
+        assert_eq!(human(512), "512 B");
+        assert_eq!(human(1023), "1023 B");
+    }
+
+    #[test]
+    fn human_kibibytes_boundary() {
+        assert_eq!(human(1024), "1.0 KiB");
+        assert_eq!(human(2048), "2.0 KiB");
+        assert_eq!(human(1536), "1.5 KiB");
+        assert_eq!(human(1024 * 1023), "1023.0 KiB");
+    }
+
+    #[test]
+    fn human_mebibytes_boundary() {
+        assert_eq!(human(1024 * 1024), "1.0 MiB");
+        assert_eq!(human(5 * 1024 * 1024), "5.0 MiB");
+        assert_eq!(human(1536 * 1024), "1.5 MiB");
+    }
+
+    #[test]
+    fn human_gibibytes_boundary() {
+        assert_eq!(human(1024 * 1024 * 1024), "1.0 GiB");
+        assert_eq!(human(2 * 1024 * 1024 * 1024), "2.0 GiB");
+    }
+
+    #[test]
+    fn human_tebibytes_boundary() {
+        assert_eq!(human(1024u64 * 1024 * 1024 * 1024), "1.0 TiB");
+        assert_eq!(human(5 * 1024u64 * 1024 * 1024 * 1024), "5.0 TiB");
+    }
+}

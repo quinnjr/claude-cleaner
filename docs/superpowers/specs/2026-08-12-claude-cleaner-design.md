@@ -27,7 +27,7 @@ or the scratchpad root.
 
 | Category | What it matches |
 |---|---|
-| Sessions/transcripts | `projects/<slug>/*.jsonl` session transcripts and session subdirs |
+| Sessions/transcripts | `projects/<slug>/*.jsonl` per-session transcript files only; other files and subdirectories under a live project dir are not cleanable items |
 | Shell snapshots | `shell-snapshots/*` |
 | Todos | `todos/*` |
 | Caches & logs | `plugins/cache/`, `cache/`, `logs/`, `debug/`, `file-history/`, `backups/` |
