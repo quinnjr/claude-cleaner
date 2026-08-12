@@ -1,3 +1,4 @@
+mod clean;
 mod model;
 mod scan;
 
