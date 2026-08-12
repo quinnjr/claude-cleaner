@@ -13,7 +13,8 @@ pub fn touch(p: &Path, contents: &str) {
 pub fn set_age(p: &Path, age: Duration) {
     let t = SystemTime::now() - age;
     let f = std::fs::OpenOptions::new().append(true).open(p).unwrap();
-    f.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
+    f.set_times(std::fs::FileTimes::new().set_modified(t))
+        .unwrap();
 }
 
 /// Backdate the mtime of an existing file `p` by `days` days.
