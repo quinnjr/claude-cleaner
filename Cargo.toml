@@ -1,0 +1,17 @@
+[package]
+name = "claude-cleaner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ntui = "0.3"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+trash = "5"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+walkdir = "2"
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"
