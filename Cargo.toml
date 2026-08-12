@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-ntui = "0.3"
+ntui = "0.3.2"
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 trash = "5"
 clap = { version = "4", features = ["derive"] }
@@ -15,9 +15,3 @@ dirs = "6"
 
 [dev-dependencies]
 tempfile = "3"
-
-# ntui 0.3.1 on crates.io drops all input after the first frame in real
-# terminals (now_or_never waker bug). Fixed locally on ntui develop
-# (14e57ae); drop this override once ntui 0.3.2 is published.
-[patch.crates-io]
-ntui = { path = "../ntui/ntui" }
