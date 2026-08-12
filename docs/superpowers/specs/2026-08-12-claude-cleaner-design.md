@@ -96,8 +96,9 @@ older_than_days = 30
 extra_paths = ["/some/other/claude-home"]
 ```
 
-CLI flags override config. Headless mode prints a per-category summary
-(items, bytes) and exits nonzero on any deletion error.
+CLI `--older-than`/`--permanent`/`--dry-run` override config; `--path` is additive
+to `extra_paths`. Headless mode prints a per-category summary (items, bytes) and
+exits nonzero on any deletion error.
 
 ## TUI design
 
@@ -123,6 +124,15 @@ Keybindings:
 | t | toggle dry-run |
 | r | rescan |
 | q / esc | quit / close dialog |
+
+**Confirm/results dialog:**
+
+| Key | Action |
+|---|---|
+| y | trash marked items (or delete permanently if `--permanent` was passed) |
+| p | delete marked items permanently |
+| esc / q / n | cancel and close dialog |
+| enter | close results dialog (after deletion) |
 
 Protected items render dimmed with a lock marker and ignore `space`/`a`.
 

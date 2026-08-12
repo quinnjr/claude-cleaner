@@ -2,6 +2,8 @@ mod clean;
 mod config;
 mod model;
 mod scan;
+#[cfg(test)]
+mod test_util;
 mod tui;
 
 use std::path::PathBuf;
@@ -32,14 +34,37 @@ struct Cli {
     paths: Vec<PathBuf>,
 }
 
-fn setup(cli: &Cli) -> (Vec<model::Location>, Duration) {
+/// Resolve the user's home directory, without silently falling back to an
+/// empty path (which would make `.claude` resolve against the CWD).
+fn resolve_home() -> Result<PathBuf, String> {
+    dirs::home_dir().ok_or_else(|| "could not determine home directory ($HOME unset?)".to_string())
+}
+
+/// Sanitize untrusted text (e.g. filenames from scan warnings/errors) before
+/// printing to a terminal, stripping control/escape characters.
+fn sanitize(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+        .collect()
+}
+
+/// Resolve the shared (extra paths, staleness threshold, home dir) config
+/// used by both the headless and TUI entry points.
+fn resolve_settings(cli: &Cli) -> Result<(Vec<PathBuf>, Duration, PathBuf), String> {
     let cfg = config::Config::load(None);
     let days = cli.older_than.unwrap_or(cfg.older_than_days);
     let mut extra = cfg.extra_paths;
     extra.extend(cli.paths.clone());
-    let home = dirs::home_dir().unwrap_or_default();
-    let locations = scan::discover(&extra, &home, std::path::Path::new("/tmp"));
-    (locations, Duration::from_secs(days * 86400))
+    let threshold = Duration::from_secs(days.saturating_mul(86400));
+    let home = resolve_home()?;
+    Ok((extra, threshold, home))
+}
+
+fn setup(cli: &Cli) -> Result<(Vec<model::Location>, Duration, Vec<String>), String> {
+    let (extra, threshold, home) = resolve_settings(cli)?;
+    let tmp = std::env::temp_dir();
+    let (locations, disco_warnings) = scan::discover(&extra, &home, &tmp);
+    Ok((locations, threshold, disco_warnings))
 }
 
 fn headless_clean(
@@ -47,10 +72,12 @@ fn headless_clean(
     threshold: Duration,
     permanent: bool,
     dry_run: bool,
+    disco_warnings: Vec<String>,
 ) -> i32 {
-    let result = scan::scan(locations, threshold, SystemTime::now());
+    let mut result = scan::scan(locations, threshold, SystemTime::now());
+    result.warnings.splice(0..0, disco_warnings);
     for w in &result.warnings {
-        eprintln!("warning: {w}");
+        eprintln!("warning: {}", sanitize(w));
     }
     let roots: Vec<PathBuf> = locations.iter().map(|l| l.root.clone()).collect();
     let mode = if permanent {
@@ -90,7 +117,7 @@ fn headless_clean(
                 human(bytes)
             );
             for e in errs {
-                eprintln!("error: {e}");
+                eprintln!("error: {}", sanitize(e));
             }
         }
     }
@@ -99,10 +126,20 @@ fn headless_clean(
 }
 
 fn run_headless(cli: &Cli) -> i32 {
-    let (locations, threshold) = setup(cli);
-    headless_clean(&locations, threshold, cli.permanent, cli.dry_run)
+    match setup(cli) {
+        Ok((locations, threshold, disco_warnings)) => headless_clean(
+            &locations,
+            threshold,
+            cli.permanent,
+            cli.dry_run,
+            disco_warnings,
+        ),
+        Err(e) => {
+            eprintln!("error: {}", sanitize(&e));
+            2
+        }
+    }
 }
-
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), ntui::Error> {
@@ -110,17 +147,20 @@ async fn main() -> Result<(), ntui::Error> {
     if cli.clean {
         std::process::exit(run_headless(&cli));
     }
-    let cfg = config::Config::load(None);
-    let days = cli.older_than.unwrap_or(cfg.older_than_days);
-    let mut extra = cfg.extra_paths;
-    extra.extend(cli.paths.clone());
+    let (extra, threshold, home) = match resolve_settings(&cli) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("error: {}", sanitize(&e));
+            return Ok(());
+        }
+    };
     let settings = tui::Settings {
-        threshold: Duration::from_secs(days * 86400),
+        threshold,
         extra,
         dry_run: cli.dry_run,
         permanent: cli.permanent,
-        home: dirs::home_dir().unwrap_or_default(),
-        tmp: PathBuf::from("/tmp"),
+        home,
+        tmp: std::env::temp_dir(),
     };
     tui::run(settings).await
 }
@@ -128,18 +168,7 @@ async fn main() -> Result<(), ntui::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn touch(p: &std::path::Path, contents: &str) {
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, contents).unwrap();
-    }
-
-    fn old_time(p: &std::path::Path, days: u64) {
-        let t = SystemTime::now() - Duration::from_secs(days * 86400);
-        let f = std::fs::OpenOptions::new().append(true).open(p).unwrap();
-        f.set_times(std::fs::FileTimes::new().set_modified(t))
-            .unwrap();
-    }
+    use crate::test_util::{old_time, touch};
 
     #[test]
     fn dry_run_leaves_stale_item_in_place_and_exits_zero() {
@@ -154,7 +183,13 @@ mod tests {
             root: root.clone(),
             kind: model::LocationKind::ClaudeHome,
         };
-        let code = headless_clean(&[loc], Duration::from_secs(30 * 86400), false, true);
+        let code = headless_clean(
+            &[loc],
+            Duration::from_secs(30 * 86400),
+            false,
+            true,
+            Vec::new(),
+        );
         assert_eq!(code, 0);
         assert!(stale_path.exists());
     }
@@ -178,7 +213,13 @@ mod tests {
             root: root.clone(),
             kind: model::LocationKind::ClaudeHome,
         };
-        let code = headless_clean(&[loc], Duration::from_secs(30 * 86400), true, false);
+        let code = headless_clean(
+            &[loc],
+            Duration::from_secs(30 * 86400),
+            true,
+            false,
+            Vec::new(),
+        );
 
         let mut restored = std::fs::metadata(&stale_dir).unwrap().permissions();
         restored.set_mode(0o755);

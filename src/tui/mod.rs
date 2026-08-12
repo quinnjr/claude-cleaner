@@ -27,8 +27,10 @@ pub struct Settings {
 }
 
 fn do_scan(s: &Settings) -> ScanResult {
-    let locations = scan::discover(&s.extra, &s.home, &s.tmp);
-    scan::scan(&locations, s.threshold, SystemTime::now())
+    let (locations, warns) = scan::discover(&s.extra, &s.home, &s.tmp);
+    let mut result = scan::scan(&locations, s.threshold, SystemTime::now());
+    result.warnings.splice(0..0, warns);
+    result
 }
 
 fn roots(ui: &UiState) -> Vec<PathBuf> {
@@ -152,8 +154,8 @@ fn items_panel(ui: &UiState, rows: usize) -> Element {
                 "[ ]"
             };
             let mut label = it.label.clone();
-            if label.len() > 38 {
-                label.truncate(37);
+            if label.chars().count() > 38 {
+                label = label.chars().take(37).collect::<String>();
                 label.push('…');
             }
             let text = format!(
@@ -195,8 +197,8 @@ fn tree_panel(ui: &UiState, rows: usize) -> Element {
             let ix = start + i;
             let indent = if n.cat.is_some() { "  " } else { "" };
             let mut label = n.label.clone();
-            if label.len() > 22 {
-                label.truncate(21);
+            if label.chars().count() > 22 {
+                label = label.chars().take(21).collect::<String>();
                 label.push('…');
             }
             let text = format!("{indent}{label:<22} {:>10}", human(n.size));
@@ -368,19 +370,22 @@ mod tests {
     use super::*;
     use ntui::testing::TestTerminal;
 
+    /// Grab the status line (the one with the keymap hints) out of a full
+    /// frame dump, so `marked N` assertions can't be satisfied by stray text
+    /// elsewhere in the frame.
+    fn status_line(frame: &str) -> &str {
+        frame
+            .lines()
+            .find(|l| l.contains("space:mark"))
+            .unwrap_or_else(|| panic!("status line missing:\n{frame}"))
+    }
+
     fn fake_home() -> (tempfile::TempDir, Settings) {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let todo = home.join(".claude/todos/old-todo.json");
-        std::fs::create_dir_all(todo.parent().unwrap()).unwrap();
-        std::fs::write(&todo, "x").unwrap();
-        let t = SystemTime::now() - Duration::from_secs(90 * 86400);
-        let f = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&todo)
-            .unwrap();
-        f.set_times(std::fs::FileTimes::new().set_modified(t))
-            .unwrap();
+        crate::test_util::touch(&todo, "x");
+        crate::test_util::old_time(&todo, 90);
         let scratch = tmp.path().join("tmp");
         std::fs::create_dir_all(&scratch).unwrap();
         let settings = Settings {
@@ -458,7 +463,10 @@ mod tests {
         term.send_key(KeyCode::Tab).unwrap();
         term.send_key(KeyCode::Char(' ')).unwrap();
         let frame = term.frame_text();
-        assert!(frame.contains("marked 1"), "expected 1 marked:\n{frame}");
+        assert!(
+            status_line(&frame).contains("marked 1"),
+            "expected 1 marked:\n{frame}"
+        );
 
         // toggle dry-run on
         term.send_key(KeyCode::Char('t')).unwrap();
@@ -482,7 +490,7 @@ mod tests {
 
         let frame = term.frame_text();
         assert!(
-            frame.contains("marked 0"),
+            status_line(&frame).contains("marked 0"),
             "marks should be cleared by rescan:\n{frame}"
         );
         assert!(
@@ -501,6 +509,75 @@ mod tests {
         assert!(
             frame.contains("old-todo.json"),
             "previously scanned item missing after rescan:\n{frame}"
+        );
+    }
+
+    #[tokio::test]
+    async fn live_delete_through_ui_removes_file() {
+        let (_guard, settings) = fake_home();
+        let home = settings.home.clone();
+        let mut settings = settings;
+        settings.dry_run = false;
+        // The sandbox has no guaranteed trash backend, so use permanent
+        // delete here: 'y' would otherwise route through `trash::delete`
+        // and could error out depending on the host's desktop environment.
+        settings.permanent = true;
+        let target = home.join(".claude/todos/old-todo.json");
+        assert!(target.exists(), "fixture file should exist before delete");
+
+        let mut term = TestTerminal::new(100, 30, element!(App(settings: settings))).unwrap();
+
+        term.send_key(KeyCode::Char('j')).unwrap(); // select Todos category
+        term.send_key(KeyCode::Tab).unwrap(); // focus items pane
+        term.send_key(KeyCode::Char(' ')).unwrap(); // mark
+        term.send_key(KeyCode::Char('d')).unwrap(); // open confirm dialog
+        term.send_key(KeyCode::Char('y')).unwrap(); // execute for real
+
+        let frame = term.frame_text();
+        assert!(
+            frame.contains("freed") && !frame.contains("would free"),
+            "results dialog should report a real delete, not a dry run:\n{frame}"
+        );
+
+        term.send_key(KeyCode::Enter).unwrap(); // close results dialog
+
+        assert!(
+            !target.exists(),
+            "marked file should have been permanently removed from disk"
+        );
+    }
+
+    #[tokio::test]
+    async fn esc_cancels_confirm_dialog() {
+        let (_guard, settings) = fake_home();
+        let mut term = TestTerminal::new(100, 30, element!(App(settings: settings))).unwrap();
+
+        term.send_key(KeyCode::Char('j')).unwrap(); // select Todos category
+        term.send_key(KeyCode::Tab).unwrap(); // focus items pane
+        term.send_key(KeyCode::Char(' ')).unwrap(); // mark
+        let frame = term.frame_text();
+        assert!(
+            status_line(&frame).contains("marked 1"),
+            "expected 1 marked before dialog:\n{frame}"
+        );
+
+        term.send_key(KeyCode::Char('d')).unwrap(); // open confirm dialog
+        assert!(term.frame_text().contains("Delete 1 marked"));
+
+        term.send_key(KeyCode::Esc).unwrap(); // cancel
+
+        let frame = term.frame_text();
+        assert!(
+            !frame.contains("Delete 1 marked"),
+            "confirm dialog should be closed after esc:\n{frame}"
+        );
+        assert!(
+            frame.contains("[x]"),
+            "item should still be marked:\n{frame}"
+        );
+        assert!(
+            status_line(&frame).contains("marked 1"),
+            "mark count should be unchanged after esc:\n{frame}"
         );
     }
 }

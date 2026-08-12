@@ -89,7 +89,7 @@ pub fn human(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
     let mut v = bytes as f64;
     let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
+    while v >= 1023.95 && u < UNITS.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
@@ -126,7 +126,10 @@ mod tests {
                     categories: vec![
                         Category {
                             kind: CategoryKind::Sessions,
-                            items: vec![mk("/home/user/sessions/a", 100), mk("/home/user/sessions/b", 200)],
+                            items: vec![
+                                mk("/home/user/sessions/a", 100),
+                                mk("/home/user/sessions/b", 200),
+                            ],
                         },
                         Category {
                             kind: CategoryKind::Todos,
@@ -143,7 +146,10 @@ mod tests {
                     categories: vec![
                         Category {
                             kind: CategoryKind::CachesLogs,
-                            items: vec![mk("/tmp/scratch/cache/d", 400), mk("/tmp/scratch/cache/e", 500)],
+                            items: vec![
+                                mk("/tmp/scratch/cache/d", 400),
+                                mk("/tmp/scratch/cache/e", 500),
+                            ],
                         },
                         Category {
                             kind: CategoryKind::TempScratch,
@@ -222,5 +228,14 @@ mod tests {
     fn human_tebibytes_boundary() {
         assert_eq!(human(1024u64 * 1024 * 1024 * 1024), "1.0 TiB");
         assert_eq!(human(5 * 1024u64 * 1024 * 1024 * 1024), "5.0 TiB");
+    }
+
+    #[test]
+    fn human_rollover_boundary() {
+        // Test that 1023.95 KiB (which rounds to 1024.0) rolls over to MiB
+        assert_eq!(human(1024 * 1024 - 1), "1.0 MiB");
+
+        // Test that 1023.5 KiB still shows as KiB (doesn't round to 1024)
+        assert_eq!(human(1048064), "1023.5 KiB");
     }
 }

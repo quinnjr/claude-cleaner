@@ -20,7 +20,8 @@ impl Default for Config {
 
 impl Config {
     /// Load from `path`, or the default XDG location when `None`.
-    /// Missing or unparseable file falls back to defaults.
+    /// Missing file falls back to defaults silently.
+    /// Malformed TOML prints a warning and falls back to defaults.
     pub fn load(path: Option<&Path>) -> Self {
         let default_path;
         let p = match path {
@@ -32,10 +33,16 @@ impl Config {
                 &default_path
             }
         };
-        std::fs::read_to_string(p)
-            .ok()
-            .and_then(|s| toml::from_str(&s).ok())
-            .unwrap_or_default()
+        match std::fs::read_to_string(p) {
+            Ok(s) => match toml::from_str::<Config>(&s) {
+                Ok(config) => config,
+                Err(e) => {
+                    eprintln!("warning: failed to parse config {}: {e}", p.display());
+                    Config::default()
+                }
+            },
+            Err(_) => Config::default(), // File missing, return default silently
+        }
     }
 }
 
@@ -58,5 +65,15 @@ mod tests {
         let c = Config::load(Some(&p));
         assert_eq!(c.older_than_days, 7);
         assert_eq!(c.extra_paths, vec![PathBuf::from("/a/b")]);
+    }
+
+    #[test]
+    fn malformed_toml_gives_defaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("config.toml");
+        std::fs::write(&p, "not = [valid toml").unwrap();
+        let c = Config::load(Some(&p));
+        assert_eq!(c.older_than_days, 30);
+        assert!(c.extra_paths.is_empty());
     }
 }
