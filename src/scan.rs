@@ -290,16 +290,15 @@ pub fn slug_decodes_to_existing(slug: &str) -> bool {
         /// name starts with `seg`; pruning on that keeps the search bounded now
         /// that a `-` can also decode to `.` and multiply the candidate segments.
         fn has_prefix(&mut self, base: &Path, seg: &str) -> bool {
-            let names = self
-                .names
-                .entry(base.to_path_buf())
-                .or_insert_with(|| match std::fs::read_dir(base) {
+            let names = self.names.entry(base.to_path_buf()).or_insert_with(|| {
+                match std::fs::read_dir(base) {
                     Ok(e) => e
                         .flatten()
                         .map(|e| e.file_name().to_string_lossy().into_owned())
                         .collect(),
                     Err(_) => Vec::new(),
-                });
+                }
+            });
             names.iter().any(|n| n.starts_with(seg))
         }
     }
